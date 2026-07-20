@@ -28,7 +28,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 
 HOST = "0.0.0.0"   # listen on all interfaces so the ESP32 can reach it
-PORT = 5000
+# NOTE: On macOS, port 5000 (and 7000) are used by the AirPlay Receiver
+# service, so binding to 5000 fails with "Address already in use". We default
+# to 8000, which is normally free. If 8000 is also busy, change this number
+# (e.g. 8080 or 5050) -- and use the same port in the ESP32 sketch's serverURL.
+PORT = 8000
 
 # ---------------------------------------------------------------------------
 # In-memory state (no database needed for a single ESP32 feeding one page).
@@ -343,7 +347,21 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    try:
+        server = ThreadingHTTPServer((HOST, PORT), Handler)
+    except OSError as e:
+        # errno 48 (macOS) / 98 (Linux) / 10048 (Windows) = port already in use
+        print("!" * 60)
+        print(" Could not start: port %d is already in use." % PORT)
+        print(" On macOS, the AirPlay Receiver service uses ports 5000 & 7000.")
+        print(" Fix: near the top of this file change  PORT = %d  to another" % PORT)
+        print("      number such as 8080 or 5050, then Run again.")
+        print(" (Also stop any earlier copy of this script still running --")
+        print("  look for a red square Stop button in PyCharm.)")
+        print(" Details:", e)
+        print("!" * 60)
+        return
+
     print("=" * 60)
     print(" ESP32 Packet Sniffer dashboard (zero-install / stdlib only)")
     print(" Open in your browser:   http://localhost:%d" % PORT)
