@@ -63,16 +63,20 @@ management frames. Encrypted payloads simply appear as ciphertext.
 1. Install the **Arduino IDE** and the **esp32 board package**
    (Boards Manager → search "esp32" by Espressif).
 2. Open `esp32_sniffer/esp32_sniffer.ino`.
-3. Edit the **CONFIG** section at the top:
-   - `serverURL` → `http://<PC_LAN_IP>:5000/api/network-data`
-     (the LAN IP of the machine running the Python server — not `localhost`).
-   - For a normal home network: leave `USE_WPA2_ENTERPRISE 0` and set
-     `ssid` + `password`.
-   - For a university/corporate WPA2-Enterprise login: set
-     `USE_WPA2_ENTERPRISE 1` and fill in `ssid`, `username`, `password`.
+3. Edit the **CONFIG** section at the top (only three lines):
+   - `ssid` + `password` → a normal **WPA2 Wi-Fi name and password**
+     (no username / no WPA2-Enterprise).
+   - `serverURL` → `http://<PC_LAN_IP>:8000/api/network-data`
+     (the LAN IP of the machine running the Python dashboard — **not**
+     `localhost` — and the port the dashboard printed, default `8000`).
 4. Select your board (e.g. *ESP32 Dev Module*) and the correct COM port,
    then **Upload**.
 5. Open the **Serial Monitor at 115200 baud** to watch it sniff and upload.
+
+**Does it need the internet?** No. The ESP32 only has to be on the **same local
+Wi-Fi as the PC** running the dashboard, so it can hand over the data. That
+network needs no internet access — a home router with the internet unplugged, a
+phone hotspot, or a hotspot shared by your PC all work.
 
 **How it works:** the ESP32 has a single radio, so it cannot sniff and stay
 connected to Wi-Fi at the same time. It sniffs and channel-hops for ~15
@@ -148,7 +152,8 @@ Then refresh the dashboard.
 
 | Symptom | Fix |
 |---------|-----|
-| ESP32 uploads fail | Use the PC's **LAN IP** in `serverURL`, not `localhost`. Make sure the PC firewall allows inbound TCP 5000. |
+| `Address already in use` on the server | Port is taken (on macOS, AirPlay Receiver uses 5000/7000). The standalone server defaults to **8000**; change `PORT` if needed and match it in `serverURL`. |
+| ESP32 uploads fail | Use the PC's **LAN IP** in `serverURL`, not `localhost`, and the right port (default `8000`). Make sure the PC firewall allows inbound TCP on that port. |
+| ESP32 "Could not connect to upload network" | Check `ssid`/`password` are exactly right, and that the PC is joined to that same Wi-Fi. No internet is required, just the shared network. |
 | Dashboard stays "waiting for data" | Confirm the ESP32 Serial Monitor shows `Upload OK, HTTP 200`. PC and ESP32 must be on the same network the ESP32 uploads through. |
-| WPA2-Enterprise won't compile | Newer arduino-esp32 (v3.x) uses `esp_eap_client.h`; the sketch auto-detects this, but update your core if the enterprise symbols are missing. |
 | Few/no devices seen | Modern devices randomise MACs and much traffic is on 5 GHz, which the ESP32's 2.4 GHz radio can't hear. This is expected. |

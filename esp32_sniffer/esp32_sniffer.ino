@@ -1,40 +1,28 @@
 /*
  * ============================================================================
- *  ESP32 UNIVERSAL Wi-Fi PACKET SNIFFER
+ *  ESP32 UNIVERSAL Wi-Fi PACKET SNIFFER  (simple SSID + password version)
  * ============================================================================
- *  What it does
- *  ------------
- *   - Runs the ESP32 radio in PROMISCUOUS (monitor) mode and hops channels,
- *     so it sees 802.11 frames from EVERY nearby network, not just one.
- *   - Tracks every device (station) that transmits, plus every access point,
- *     counting packets per device and per second.
- *   - Correlates each client device to the SSID of the network it is
- *     associated with, by matching the BSSID it talks to against the SSIDs
- *     seen in beacon / probe-response frames.
- *   - Extracts the readable parts of packet content (frame type/subtype,
- *     SSID tags, a short hex preview) and keeps the last few packets.
- *   - Periodically stops sniffing, connects to Wi-Fi, POSTs everything as
- *     JSON to your Python server, then resumes sniffing.
+ *  Runs the ESP32 radio in PROMISCUOUS (monitor) mode, hops channels, and
+ *  sees 802.11 frames from EVERY nearby network. It tracks every device that
+ *  transmits, correlates each device to the SSID it is associated with,
+ *  counts packets and the live packet rate, extracts the readable parts of
+ *  packet content, then periodically uploads everything as JSON to the
+ *  Python dashboard.
  *
- *  What it CANNOT do (and why)
- *  ---------------------------
- *   - It cannot recover the Wi-Fi PASSWORD of a network. WPA/WPA2/WPA3
- *     passphrases are never transmitted over the air. A joining device
- *     proves it knows the passphrase through a cryptographic 4-way
- *     handshake (derived keys), so there is nothing in the captured traffic
- *     to read the password from. Passwords can only be recovered by an
- *     offline cracking attack against a captured handshake, which is only
- *     legitimate on a network you own or are authorized to test. This
- *     firmware does not do that.
- *   - On WPA2/WPA3 networks the DATA payload is encrypted, so the "content
- *     preview" only shows readable bytes for open networks and unencrypted
- *     management frames; encrypted payloads show as ciphertext.
+ *  DOES IT NEED THE INTERNET?  No. It only needs to be on the SAME local
+ *  Wi-Fi network as the PC running the dashboard. Any of these work and none
+ *  of them need an internet connection:
+ *     - your home Wi-Fi router (internet can be unplugged),
+ *     - a phone hotspot, or
+ *     - a hotspot your PC/Mac shares.
+ *  It just has to be a network your PC is also on, so the ESP32 can reach it.
  *
- *  Legal note: only run this on networks and devices you own or have
- *  explicit permission to monitor. Passive monitoring of third-party
- *  traffic may be illegal in your jurisdiction.
+ *  ABOUT PASSWORDS: this firmware does NOT and CANNOT recover other networks'
+ *  Wi-Fi passwords. WPA/WPA2/WPA3 passphrases are never sent over the air, so
+ *  a sniffer has nothing to read. It only shows which SSID a device is on, by
+ *  matching its BSSID against nearby beacon frames.
  *
- *  Board: any ESP32 dev board (tested pattern for arduino-esp32 core).
+ *  Only run this on networks/devices you own or are authorized to monitor.
  * ============================================================================
  */
 
@@ -43,33 +31,15 @@
 #include "esp_wifi.h"
 
 // ---------------------------------------------------------------------------
-// 1. CONFIG  -- edit these
+// 1. CONFIG  -- edit these three lines only
 // ---------------------------------------------------------------------------
+const char* ssid     = "YOUR_WIFI_NAME";       // the Wi-Fi the ESP32 uploads through
+const char* password = "YOUR_WIFI_PASSWORD";   // that Wi-Fi's password
 
-// Set to 1 if your Wi-Fi is WPA2-Enterprise (username + password login,
-// common on university / corporate networks). Set to 0 for a normal home
-// network that just has a single password (WPA2-PSK).
-#define USE_WPA2_ENTERPRISE 0
-
-const char* ssid     = "YOUR_SSID";       // network the ESP32 uploads through
-const char* password = "YOUR_PASSWORD";   // WPA2-PSK password  OR  enterprise password
-const char* username = "YOUR_USERNAME";   // only used when USE_WPA2_ENTERPRISE == 1
-
-// Where the Python dashboard is listening:
-const char* serverURL = "http://10.10.40.9:5000/api/network-data";
-
-#if USE_WPA2_ENTERPRISE
-  // The header name changed between core versions. arduino-esp32 v3.x (IDF5)
-  // uses esp_eap_client.h; older v2.x uses esp_wpa2.h. We try the new one
-  // first and fall back automatically.
-  #if __has_include("esp_eap_client.h")
-    #include "esp_eap_client.h"
-    #define EAP_NEW_API 1
-  #else
-    #include "esp_wpa2.h"
-    #define EAP_NEW_API 0
-  #endif
-#endif
+// The address of the PC running the Python dashboard. Use that PC's LAN IP
+// (NOT "localhost") and the port the dashboard prints (default 8000).
+// Find the IP:  macOS/Linux -> `ifconfig` / `ip addr`,  Windows -> `ipconfig`.
+const char* serverURL = "http://192.168.1.50:8000/api/network-data";
 
 // ---------------------------------------------------------------------------
 // 2. TUNABLES
@@ -110,14 +80,14 @@ struct AccessPoint {
 
 struct RecentPacket {
   String   type;        // "mgmt" / "data" / "ctrl"
-  String   subtype;     // human-readable subtype
+  String   subtype;
   String   src;
   String   dst;
   String   bssid;
   int      channel;
   int      rssi;
   int      length;
-  String   hexPreview;  // first HEX_PREVIEW_BYTES of the frame body
+  String   hexPreview;
 };
 
 SnifferDevice devices[MAX_DEVICES];
@@ -126,7 +96,7 @@ RecentPacket  recent[MAX_RECENT];
 
 int deviceCount = 0;
 int apCount     = 0;
-int recentHead  = 0;      // ring buffer write index
+int recentHead  = 0;
 int recentCount = 0;
 
 volatile unsigned long totalPackets = 0;
@@ -150,9 +120,8 @@ void setup() {
   Serial.print("Uploading to: ");
   Serial.println(serverURL);
 
-  // Bring the Wi-Fi stack up in STA mode. This calls esp_wifi_init() for us
-  // internally -- do NOT call esp_wifi_init() again (that was a bug in the
-  // original sketch and would return ESP_ERR_WIFI_INIT_STATE).
+  // Bring the Wi-Fi stack up in STA mode (this calls esp_wifi_init() for us --
+  // do NOT call esp_wifi_init() again).
   WiFi.mode(WIFI_MODE_STA);
   WiFi.disconnect();
   delay(200);
@@ -167,13 +136,11 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
-  // hop channels so we cover every network in range
   if (now - lastChannelHop > CHANNEL_HOP_INTERVAL) {
     hopChannel();
     lastChannelHop = now;
   }
 
-  // recompute packets-per-second once a second
   if (now - lastRateCalc >= 1000) {
     unsigned long delta = totalPackets - packetsAtLastWindow;
     packetsPerSecond    = delta * 1000.0 / (now - lastRateCalc);
@@ -181,7 +148,6 @@ void loop() {
     lastRateCalc        = now;
   }
 
-  // upload to the server on schedule
   if (now - lastSendTime > SEND_INTERVAL) {
     sendData();
     lastSendTime = millis();
@@ -218,9 +184,6 @@ void snifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) {
 
   totalPackets++;
 
-  // ---- 802.11 Frame Control (byte 0 and byte 1) ----
-  // byte0: protocol(2b) | type(2b) | subtype(4b)
-  // byte1: toDS fromDS moreFrag retry pwr moreData protected order
   const uint8_t fcByte0 = frame[0];
   const uint8_t fcByte1 = frame[1];
   const uint8_t frameType    = (fcByte0 & 0x0C) >> 2;   // 0=mgmt 1=ctrl 2=data
@@ -228,7 +191,6 @@ void snifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) {
   const bool toDS   = fcByte1 & 0x01;
   const bool fromDS = fcByte1 & 0x02;
 
-  // Addresses. addr1@4 (RA), addr2@10 (TA), addr3@16.
   const uint8_t* addr1 = frame + 4;
   const uint8_t* addr2 = (len >= 16) ? frame + 10 : nullptr;
   const uint8_t* addr3 = (len >= 22) ? frame + 16 : nullptr;
@@ -236,11 +198,9 @@ void snifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) {
   char macBuf[18];
 
   if (frameType == 0x00) {
-    // -------- MANAGEMENT frame --------
-    // Transmitter (addr2) is the sending station/AP; BSSID is addr3.
+    // MANAGEMENT frame
     if (addr2) {
-      SnifferDevice* d = updateDevice(addr2, pkt->rx_ctrl.rssi, currentChannel, 'm');
-      // Beacon (8) and probe-response (5) advertise an SSID -> record the AP.
+      updateDevice(addr2, pkt->rx_ctrl.rssi, currentChannel, 'm');
       if ((frameSubtype == 0x08 || frameSubtype == 0x05) && len > 38) {
         String foundSsid = parseSsid(frame, len, /*fixedFieldLen=*/12);
         macToStr(addr2, macBuf);
@@ -251,15 +211,13 @@ void snifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) {
               pkt->rx_ctrl.rssi, len, frame);
   }
   else if (frameType == 0x02) {
-    // -------- DATA frame --------
-    // Figure out which address is the station and which is the BSSID,
-    // based on the ToDS / FromDS bits.
+    // DATA frame -- use ToDS/FromDS to identify the station vs the BSSID
     const uint8_t* staAddr   = nullptr;
     const uint8_t* bssidAddr = nullptr;
-    if (!toDS && !fromDS)      { staAddr = addr2; bssidAddr = addr3; }   // ad-hoc
-    else if (!toDS && fromDS)  { staAddr = addr1; bssidAddr = addr2; }   // AP -> STA
-    else if (toDS && !fromDS)  { staAddr = addr2; bssidAddr = addr1; }   // STA -> AP
-    else                       { staAddr = addr2; bssidAddr = addr1; }   // WDS
+    if (!toDS && !fromDS)      { staAddr = addr2; bssidAddr = addr3; }
+    else if (!toDS && fromDS)  { staAddr = addr1; bssidAddr = addr2; }
+    else if (toDS && !fromDS)  { staAddr = addr2; bssidAddr = addr1; }
+    else                       { staAddr = addr2; bssidAddr = addr1; }
 
     if (staAddr) {
       SnifferDevice* d = updateDevice(staAddr, pkt->rx_ctrl.rssi, currentChannel, 'd');
@@ -272,7 +230,7 @@ void snifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) {
               pkt->rx_ctrl.rssi, len, frame);
   }
   else {
-    // -------- CONTROL frame -------- (ACK, RTS, CTS...) often only addr1
+    // CONTROL frame
     if (addr2 && len >= 16) {
       updateDevice(addr2, pkt->rx_ctrl.rssi, currentChannel, 'c');
     }
@@ -285,8 +243,7 @@ void snifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) {
 // 8. DEVICE / AP TABLE HELPERS
 // ---------------------------------------------------------------------------
 SnifferDevice* updateDevice(const uint8_t* mac, int rssi, int channel, char kind) {
-  // Ignore broadcast/multicast as a "device"
-  if (mac[0] & 0x01) return nullptr;
+  if (mac[0] & 0x01) return nullptr;   // skip broadcast/multicast
 
   char macStr[18];
   macToStr(mac, macStr);
@@ -311,7 +268,7 @@ SnifferDevice* updateDevice(const uint8_t* mac, int rssi, int channel, char kind
   }
 
   dev->totalPackets++;
-  dev->rssi     = (dev->rssi * 3 + rssi) / 4;   // smoothed RSSI
+  dev->rssi     = (dev->rssi * 3 + rssi) / 4;
   dev->lastSeen = millis();
   dev->channel  = channel;
   if      (kind == 'm') dev->mgmtPkts++;
@@ -331,15 +288,13 @@ void updateAp(const char* bssid, const String& ssid, int channel, int rssi) {
     ap->bssid   = bssid;
     ap->packets = 0;
   }
-  if (ssid.length() > 0) ap->ssid = ssid;   // keep last non-empty SSID
+  if (ssid.length() > 0) ap->ssid = ssid;
   ap->channel  = channel;
   ap->rssi     = rssi;
   ap->packets++;
   ap->lastSeen = millis();
 }
 
-// Look up the SSID a given BSSID belongs to (for correlating a device
-// to the network name it is connected to).
 String ssidForBssid(const String& bssid) {
   if (bssid.length() == 0) return "";
   for (int i = 0; i < apCount; i++) {
@@ -351,16 +306,13 @@ String ssidForBssid(const String& bssid) {
 // ---------------------------------------------------------------------------
 // 9. FRAME PARSING HELPERS
 // ---------------------------------------------------------------------------
-// Parse the SSID tag (element id 0) out of a management frame body.
-// fixedFieldLen = bytes of fixed fields after the 24-byte header before the
-// tagged parameters begin (12 for beacon/probe-resp, 0 for probe-req).
 String parseSsid(const uint8_t* frame, int len, int fixedFieldLen) {
-  int pos = 24 + fixedFieldLen;   // start of tagged parameters
+  int pos = 24 + fixedFieldLen;
   while (pos + 2 <= len) {
     uint8_t tagId  = frame[pos];
     uint8_t tagLen = frame[pos + 1];
     if (pos + 2 + tagLen > len) break;
-    if (tagId == 0) {             // SSID element
+    if (tagId == 0) {
       if (tagLen == 0) return "<hidden>";
       String s;
       for (int i = 0; i < tagLen; i++) {
@@ -379,7 +331,6 @@ void macToStr(const uint8_t* mac, char* out) {
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
-// Store a compact record of the most recent packet (ring buffer).
 void addRecent(const char* type, const String& subtype,
                const uint8_t* src, const uint8_t* dst, const uint8_t* bssid,
                int rssi, int len, const uint8_t* frame) {
@@ -394,8 +345,7 @@ void addRecent(const char* type, const String& subtype,
   r.rssi    = rssi;
   r.length  = len;
 
-  // Hex preview of the frame body (readable part of "packet content").
-  int start = 24;                       // skip 802.11 header where possible
+  int start = 24;
   if (start >= len) start = 0;
   int n = len - start;
   if (n > HEX_PREVIEW_BYTES) n = HEX_PREVIEW_BYTES;
@@ -492,7 +442,6 @@ String createJSON() {
   json += "\"device_count\":" + String(deviceCount) + ",";
   json += "\"ap_count\":" + String(apCount) + ",";
 
-  // ---- devices ----
   json += "\"devices\":[";
   for (int i = 0; i < deviceCount; i++) {
     if (i > 0) json += ",";
@@ -512,7 +461,6 @@ String createJSON() {
   }
   json += "],";
 
-  // ---- access points ----
   json += "\"access_points\":[";
   for (int i = 0; i < apCount; i++) {
     if (i > 0) json += ",";
@@ -526,11 +474,9 @@ String createJSON() {
   }
   json += "],";
 
-  // ---- recent packets (content preview) ----
   json += "\"recent_packets\":[";
   int emitted = 0;
   for (int k = 0; k < recentCount; k++) {
-    // walk newest-first
     int idx = (recentHead - 1 - k + MAX_RECENT * 2) % MAX_RECENT;
     RecentPacket& r = recent[idx];
     if (emitted > 0) json += ",";
@@ -562,26 +508,9 @@ void sendData() {
   // Pause sniffing so the radio is free to associate and transmit.
   stopSniffer();
 
-  // Connect to the upload network.
+  // Connect to the upload network (simple WPA2 SSID + password).
   WiFi.mode(WIFI_MODE_STA);
-#if USE_WPA2_ENTERPRISE
-  WiFi.disconnect(true);
-  delay(100);
-  #if EAP_NEW_API
-    esp_eap_client_set_identity((uint8_t*)username, strlen(username));
-    esp_eap_client_set_username((uint8_t*)username, strlen(username));
-    esp_eap_client_set_password((uint8_t*)password, strlen(password));
-    esp_wifi_sta_enterprise_enable();
-  #else
-    esp_wifi_sta_wpa2_ent_set_identity((uint8_t*)username, strlen(username));
-    esp_wifi_sta_wpa2_ent_set_username((uint8_t*)username, strlen(username));
-    esp_wifi_sta_wpa2_ent_set_password((uint8_t*)password, strlen(password));
-    esp_wifi_sta_wpa2_ent_enable();
-  #endif
-  WiFi.begin(ssid);
-#else
   WiFi.begin(ssid, password);
-#endif
 
   int retries = 0;
   while (WiFi.status() != WL_CONNECTED && retries < 30) {
@@ -602,6 +531,7 @@ void sendData() {
     http.end();
   } else {
     Serial.println("Could not connect to upload network; will retry next cycle.");
+    Serial.println("  -> check the ssid/password, and that the PC is on the same Wi-Fi.");
   }
 
   // Disconnect and resume sniffing.
