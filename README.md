@@ -20,9 +20,10 @@ Flask dashboard** you can open in a browser.
 | Path | What it is |
 |------|------------|
 | `esp32_sniffer/esp32_sniffer.ino` | ESP32 firmware (Arduino IDE / arduino-esp32 core) |
-| `server/app.py` | Flask backend that receives data and serves the dashboard |
-| `server/templates/index.html` | Live auto-refreshing dashboard |
-| `server/requirements.txt` | Python dependencies |
+| **`server/standalone_dashboard.py`** | **Zero-install dashboard — pure Python standard library, just paste into PyCharm and Run** |
+| `server/app.py` | Same dashboard as a Flask app (needs `pip install flask`) |
+| `server/templates/index.html` | Dashboard template used by the Flask version |
+| `server/requirements.txt` | Python dependencies (Flask version only) |
 
 ---
 
@@ -95,15 +96,25 @@ once and re-initialised Wi-Fi twice.
 
 ## Part 2 — Run the Python dashboard in PyCharm
 
-1. In PyCharm: **Open** the `server` folder as a project.
-2. Let PyCharm create a virtualenv, then install deps:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Run `app.py` (**Shift + F10**). It listens on `0.0.0.0:5000`.
+### Option A (recommended): zero-install, nothing to download
+
+1. In PyCharm create any new project (or open an empty one).
+2. Create a new Python file and **paste the whole contents of
+   `server/standalone_dashboard.py`** into it (or just open that file).
+3. Press **Run** (Shift + F10). It uses only Python's standard library, so
+   there is nothing to `pip install`. It listens on `0.0.0.0:5000`.
 4. Find your machine's LAN IP (`ipconfig` on Windows, `ip addr` / `ifconfig`
    on macOS/Linux) and make sure the ESP32's `serverURL` points to it.
 5. Open **http://localhost:5000** in a browser.
+
+### Option B: Flask version
+
+1. In PyCharm: **Open** the `server` folder as a project.
+2. Let PyCharm create a virtualenv, then `pip install -r requirements.txt`.
+3. Run `app.py` (**Shift + F10**), then open **http://localhost:5000**.
+
+Both versions expose the exact same endpoints and dashboard, so the ESP32
+firmware works with either one unchanged.
 
 The dashboard auto-refreshes ~every 1.5 s and shows:
 - **Packets/second** (live rate) and **total packets**
