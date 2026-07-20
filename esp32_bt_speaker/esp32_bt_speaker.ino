@@ -10,6 +10,12 @@
  *  The ESP32 is the A2DP *source*; your speaker is the A2DP *sink*. This is
  *  ordinary, intended use of hardware you own.
  *
+ *  DON'T KNOW THE SPEAKER'S NAME / PAIRING BUTTON BROKEN?
+ *    This MP3 player connects BY NAME. Either:
+ *      - run ../esp32_bt_scanner to read the name off the air (no button), then
+ *        paste it into SPEAKER_NAME below; or
+ *      - use ../esp32_bt_autoplay, which AUTO-connects with NO name (WAV files).
+ *
  *  ---------------------------------------------------------------------------
  *  HARDWARE (important):
  *    - CLASSIC ESP32 (WROOM / WROVER). NOT S2/S3/C3/C6/H2 - those are BLE-only

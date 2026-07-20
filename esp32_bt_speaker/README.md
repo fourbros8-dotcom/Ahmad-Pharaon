@@ -16,12 +16,35 @@ speaker (an A2DP *source* talking to an A2DP *sink*). This is ordinary,
 intended use of devices you own — no jamming, no hijacking of anyone else's
 hardware.
 
-## Two sketches
+## The sketches
 
-| Sketch | What it does | When to use it |
-|--------|--------------|----------------|
-| [`../esp32_bt_tone_test/esp32_bt_tone_test.ino`](../esp32_bt_tone_test/esp32_bt_tone_test.ino) | Connects to your speaker and plays a steady 440 Hz tone | **Run first** to confirm pairing + streaming work |
-| [`esp32_bt_speaker.ino`](esp32_bt_speaker.ino) | Streams `.mp3` / `.wav` files from a microSD card | Once the tone test works |
+| Sketch | What it does | Needs the name? |
+|--------|--------------|-----------------|
+| [`../esp32_bt_scanner/esp32_bt_scanner.ino`](../esp32_bt_scanner/esp32_bt_scanner.ino) | Lists nearby Bluetooth Classic devices (name, MAC, RSSI) so you can identify your speaker | — |
+| [`../esp32_bt_tone_test/esp32_bt_tone_test.ino`](../esp32_bt_tone_test/esp32_bt_tone_test.ino) | **Auto-connects** and plays a 440 Hz tone — run first to confirm the link | **No** |
+| [`../esp32_bt_autoplay/esp32_bt_autoplay.ino`](../esp32_bt_autoplay/esp32_bt_autoplay.ino) | **Auto-connects** and plays `.wav` files from microSD (no decoder library) | **No** |
+| [`esp32_bt_speaker.ino`](esp32_bt_speaker.ino) | Plays `.mp3` / `.wav` from microSD with full decoding | Yes (paste it from the scanner) |
+
+## No pairing button, and you don't know the name?
+
+That's the common case, and these sketches handle it — **without bypassing any
+Bluetooth security** (nothing can force a speaker that refuses connections;
+that protection is the whole point). The trick is simpler:
+
+> A speaker that's **powered on and NOT connected to anything** is normally
+> **discoverable and pairable on its own** — that's why your phone often sees it
+> with no button press. So let the ESP32 do the discovery.
+
+1. **Free the speaker:** turn your phone's Bluetooth **off** (or move it away) so
+   the speaker isn't already occupied.
+2. Power the speaker on near the ESP32.
+3. Flash `esp32_bt_tone_test` (auto-connect) — it finds the first speaker and
+   plays a tone. Then flash `esp32_bt_autoplay` to play your WAV files.
+4. Want to lock onto one exact speaker? Run `esp32_bt_scanner`, copy the MAC,
+   and paste it into `TARGET_MAC[]` in the auto-connect sketches.
+
+If the speaker never shows up, it's almost certainly still connected to another
+device — free it (step 1) and reset the ESP32.
 
 ## ⚠️ Board requirement (read this first)
 
